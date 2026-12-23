@@ -1,0 +1,26 @@
+lua
+local recording = false
+
+local function startCapture()
+    if not recording then
+        Camera.startVideo()
+        recording = true
+    end
+end
+
+local function stopCapture()
+    if recording then
+        Camera.stopVideo()
+        recording = false
+    end
+end
+
+-- Обязательный обработчик событий автопилота
+function callback(event)
+    if event == Ev.COPTER_LANDED then
+        stopCapture()
+    end
+end
+
+-- Как только скрипт запущен, ждём 2 секунды на инициализацию камеры по разъёму и пишем видео
+Timer.callLater(2, startCapture)
