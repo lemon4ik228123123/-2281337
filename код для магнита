@@ -1,0 +1,37 @@
+-- Пин управления магнитом для платы версии 1.2 (PC3)
+local magnet = Gpio.new(Gpio.C, 3, Gpio.OUTPUT)
+-- Для платы версии 1.1 закомментируйте строку выше и раскомментируйте эту (PA1):
+-- local magnet = Gpio.new(Gpio.A, 1, Gpio.OUTPUT)
+
+-- Светодиоды (4 на плате Пионера + 4 на модуле захвата груза)
+local led_number = 8
+local leds = Ledbar.new(led_number)
+
+local function setLeds(r, g, b)
+    for i = 0, led_number - 1 do
+        leds:set(i, r, g, b)
+    end
+end
+
+-- Включить электромагнит
+local function magnetOn()
+    magnet:set()
+    setLeds(0, 1, 0) -- зелёный: захват включён
+end
+
+-- Выключить электромагнит (сбросить груз)
+local function magnetOff()
+    magnet:reset()
+    setLeds(1, 0, 0) -- красный: захват выключен
+end
+
+-- Обязательный обработчик событий автопилота
+function callback(event)
+    if event == Ev.COPTER_LANDED then
+        magnetOff()
+    end
+end
+
+-- Проверка без полёта: включаем магнит через 2 секунды, отпускаем через 10 секунд
+Timer.callLater(2, magnetOn)
+Timer.callLater(10, magnetOff)
