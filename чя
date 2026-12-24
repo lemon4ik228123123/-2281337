@@ -1,0 +1,131 @@
+import cv2
+import numpy as np
+from pioneer_sdk import Camera
+
+COLOR_RANGES = {
+    "Red": (
+        [(0, 120, 70), (10, 255, 255)],
+        [(170, 120, 70), (179, 255, 255)],
+    ),
+    "Yellow": ([(20, 100, 100), (35, 255, 255)],),
+    "Green": ([(40, 70, 70), (85, 255, 255)],),
+    "Blue": ([(95, 100, 70), (130, 255, 255)],),
+}
+
+DRAW_COLORS = {
+    "Red": (0, 0, 255),
+    "Yellow": (0, 255, 255),
+    "Green": (0, 255, 0),
+    "Blue": (255, 0, 0),
+}
+
+MIN_AREA = 800
+
+
+def detect_colors(frame, kernel):
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    found = []
+
+    for color_name, ranges in COLOR_RANGES.items():
+        mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
+        for lower, upper in ranges:
+            part = cv2.inRange(hsv, np.array(lower), np.array(upper))
+            mask = cv2.bitwise_or(mask, part)
+
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+        contours, _ = cv2.findContours(
+            mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+
+        for cnt in contours:
+            if cv2.contourArea(cnt) < MIN_AREA:
+                continue
+
+            x, y, w, h = cv2.boundingRect(cnt)
+            cx, cy = x + w // 2, y + h // 2
+            bgr = DRAW_COLORS[color_name]
+
+            cv2.rectangle(frame, (x, y), (x + w, y + h), bgr, 2)
+            cv2.circle(frame, (cx, cy), 4, bgr, -1)
+            cv2.putText(
+                frame,
+                f"{color_name} ({cx}, {cy})",
+                (x, max(y - 8, 15)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                bgr,
+                2,
+            )
+            found.append((color_name, cx, cy))
+
+    return found
+
+
+def detect_qr_codes(frame, qr_detector):
+    # Перевод в оттенки серого ускоряет и стабилизирует чтение QR-кода
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    ok, decoded_info, points, _ = qr_detector.detectAndDecodeMulti(gray)
+    found = []
+
+    if not ok or points is None:
+        return found
+
+    for text, pts in zip(decoded_info, points):
+        pts_int = pts.astype(int)
+        cv2.polylines(frame, [pts_int], True, (255, 0, 255), 2)
+
+        cx = int(pts_int[:, 0].mean())
+        cy = int(pts_int[:, 1].mean())
+        cv2.circle(frame, (cx, cy), 4, (255, 0, 255), -1)
+
+        label = text if text else "QR (unreadable)"
+        x_text = int(pts_int[:, 0].min())
+        y_text = max(int(pts_int[:, 1].min()) - 8, 15)
+        cv2.putText(
+            frame,
+            label,
+            (x_text, y_text),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (255, 0, 255),
+            2,
+        )
+
+        if text:
+            found.append((text, cx, cy))
+
+    return found
+
+
+def main():
+    camera = Camera()
+    qr_detector = cv2.QRCodeDetector()
+    kernel = np.ones((5, 5), np.uint8)
+    last_qr = None
+
+    try:
+        while True:
+            frame = camera.get_cv_frame()
+            if frame is None:
+                continue
+
+            detect_colors(frame, kernel)
+            qr_results = detect_qr_codes(frame, qr_detector)
+
+            for text, cx, cy in qr_results:
+                if text != last_qr:
+                    print(f"QR: {text} | центр: ({cx}, {cy})")
+                    last_qr = text
+
+            cv2.imshow("Pioneer Color & QR Detection", frame)
+            key = cv2.waitKey(1) & 0xFF
+            if key == 27 or key == ord("q"):
+                break
+    finally:
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
