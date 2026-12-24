@@ -1,0 +1,83 @@
+import cv2
+import numpy as np
+from pioneer_sdk import Camera
+
+# Диапазоны цветов в формате HSV: (нижняя граница, верхняя граница)
+# Красный в HSV разбит на два участка (в начале и в конце шкалы Hue 0..179)
+COLOR_RANGES = {
+    "Red": (
+        [(0, 120, 70), (10, 255, 255)],
+        [(170, 120, 70), (179, 255, 255)],
+    ),
+    "Yellow": ([(20, 100, 100), (35, 255, 255)],),
+    "Green": ([(40, 70, 70), (85, 255, 255)],),
+    "Blue": ([(95, 100, 70), (130, 255, 255)],),
+}
+
+DRAW_COLORS = {
+    "Red": (0, 0, 255),
+    "Yellow": (0, 255, 255),
+    "Green": (0, 255, 0),
+    "Blue": (255, 0, 0),
+}
+
+MIN_AREA = 800  # минимальная площадь пятна в пикселях (отсеивает шум)
+
+
+def main():
+    camera = Camera()
+    kernel = np.ones((5, 5), np.uint8)
+
+    try:
+        while True:
+            frame = camera.get_cv_frame()
+            if frame is None:
+                continue
+
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+
+            for color_name, ranges in COLOR_RANGES.items():
+                mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
+                for lower, upper in ranges:
+                    part = cv2.inRange(hsv, np.array(lower), np.array(upper))
+                    mask = cv2.bitwise_or(mask, part)
+
+                # Убираем мелкие шумы и дыры в маске
+                mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+                mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+                contours, _ = cv2.findContours(
+                    mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                )
+
+                for cnt in contours:
+                    area = cv2.contourArea(cnt)
+                    if area < MIN_AREA:
+                        continue
+
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    cx, cy = x + w // 2, y + h // 2
+                    bgr = DRAW_COLORS[color_name]
+
+                    cv2.rectangle(frame, (x, y), (x + w, y + h), bgr, 2)
+                    cv2.circle(frame, (cx, cy), 4, bgr, -1)
+                    cv2.putText(
+                        frame,
+                        f"{color_name} ({cx}, {cy})",
+                        (x, max(y - 8, 15)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        bgr,
+                        2,
+                    )
+
+            cv2.imshow("Pioneer Color Detection", frame)
+            key = cv2.waitKey(1) & 0xFF
+            if key == 27 or key == ord("q"):
+                break
+    finally:
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
